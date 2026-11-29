@@ -38,10 +38,6 @@ import (
 	"github.com/VoltDB/voltdb-client-go/wire"
 )
 
-func init() {
-	log.SetFlags(log.Lshortfile)
-}
-
 // start back pressure when this many bytes are queued for write
 const maxQueuedBytes = 262144
 const maxResponseBuffer = 10000
@@ -218,7 +214,7 @@ func (nc *nodeConn) reconnect(protocolVersion int) {
 					return
 				}
 				if err := nc.connect(protocolVersion); err != nil {
-					log.Println(fmt.Printf("Failed to reconnect to server %s with %s, retrying ...%d\n", nc.Host, err, count))
+					log.Printf("Failed to reconnect to server %s with %s, retrying ...%d", nc.Host, err, count)
 					count++
 					continue
 				}
