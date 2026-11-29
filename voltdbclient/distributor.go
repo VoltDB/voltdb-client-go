@@ -23,7 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/ioutil"
-	"log"
+	"log/slog"
 	"math/rand"
 	"strings"
 	"sync"
@@ -69,9 +69,21 @@ type Conn struct {
 	partitionReplicas                        *map[int][]*nodeConn
 	procedureInfos                           *map[string]procedure
 	partitionMasters                         map[int]*nodeConn
+	logger                                   *slog.Logger
 }
 
-func newTLSConn(cis []string, clientConfig ClientConfig) (*Conn, error) {
+// log returns the logger from ClientConfig.Logger. A nil logger resolves to
+// slog.Default() at call time, so a later slog.SetDefault is honored.
+func (c *Conn) log() *slog.Logger {
+	if c.logger != nil {
+		return c.logger
+	}
+	return slog.Default()
+}
+
+// newConnWithConfig opens a Conn to every host in cis. Node connections use
+// TLS when clientConfig has a PEMPath or a TLSConfig, and plain TCP otherwise.
+func newConnWithConfig(cis []string, clientConfig ClientConfig) (*Conn, error) {
 	var c = &Conn{
 		pemPath:           clientConfig.PEMPath,
 		tlsConfig:         clientConfig.TLSConfig,
@@ -80,6 +92,7 @@ func newTLSConn(cis []string, clientConfig ClientConfig) (*Conn, error) {
 		drainCh:           make(chan chan bool),
 		useClientAffinity: true,
 		partitionMasters:  make(map[int]*nodeConn),
+		logger:            clientConfig.Logger,
 	}
 	c.setupAffinity()
 	c.open.Store(true)
@@ -92,21 +105,7 @@ func newTLSConn(cis []string, clientConfig ClientConfig) (*Conn, error) {
 }
 
 func newConn(cis []string, duration time.Duration) (*Conn, error) {
-	var c = &Conn{
-		closeCh:           make(chan chan bool),
-		rl:                newTxnLimiter(),
-		drainCh:           make(chan chan bool),
-		useClientAffinity: true,
-		partitionMasters:  make(map[int]*nodeConn),
-	}
-	c.setupAffinity()
-	c.open.Store(true)
-
-	if err := c.startWithTimeout(cis, false, duration); err != nil {
-		return nil, err
-	}
-
-	return c, nil
+	return newConnWithConfig(cis, ClientConfig{ConnectTimeout: duration})
 }
 
 // setupAffinity sets up the response channels before the Conn is started to avoid race in loop()
@@ -180,14 +179,36 @@ func OpenTLSConn(ci string, clientConfig ClientConfig) (*Conn, error) {
 			InsecureSkipVerify: clientConfig.InsecureSkipVerify,
 		}
 	}
-	return newTLSConn(cis, clientConfig)
+	return newConnWithConfig(cis, clientConfig)
 }
 
+// OpenConnWithConfig returns a new connection to the VoltDB server, configured
+// by clientConfig. The connection uses TLS when clientConfig sets TLSConfig,
+// PEMPath or InsecureSkipVerify, as OpenTLSConn does, and plain TCP otherwise.
+// A zero ConnectTimeout means DefaultConnectionTimeout.
+func OpenConnWithConfig(ci string, clientConfig ClientConfig) (*Conn, error) {
+	if clientConfig.TLSConfig != nil || clientConfig.PEMPath != "" || clientConfig.InsecureSkipVerify {
+		return OpenTLSConn(ci, clientConfig)
+	}
+	ci = strings.TrimSpace(ci)
+	if ci == "" {
+		return nil, ErrMissingServerArgument
+	}
+	return newConnWithConfig(strings.Split(ci, ","), clientConfig)
+}
+
+// ClientConfig configures a connection opened with OpenConnWithConfig or
+// OpenTLSConn.
 type ClientConfig struct {
 	PEMPath            string
 	TLSConfig          *tls.Config
 	InsecureSkipVerify bool
 	ConnectTimeout     time.Duration
+
+	// Logger receives the client's log messages, such as failed reconnect
+	// attempts. If it is nil, the client uses slog.Default(). The client never
+	// changes the program's global loggers.
+	Logger *slog.Logger
 }
 
 // OpenConnWithLatencyTarget returns a new connection to the VoltDB server.
@@ -253,6 +274,7 @@ func (c *Conn) startWithTimeout(cis []string, insecureSkipVerify bool, duration 
 				return err
 			}
 		}
+		nc.logger = c.logger
 		if err = nc.connect(ProtocolVersion); err != nil {
 			disconnected = append(disconnected, nc)
 			continue
@@ -353,6 +375,7 @@ func (c *Conn) loop(disconnected []*nodeConn, hostIDToConnection *map[int]*nodeC
 					c.topoStatsCh = nil
 				} else {
 					if err.Error() != errLegacyHashinator.Error() {
+						c.log().Debug("client affinity: cannot use topology statistics, will fetch again", "err", err)
 						c.hasTopoStats = false
 					}
 				}
@@ -367,6 +390,7 @@ func (c *Conn) loop(disconnected []*nodeConn, hostIDToConnection *map[int]*nodeC
 					c.procedureInfos = tmpProcedureInfos
 					c.prInfoCh = nil
 				} else {
+					c.log().Debug("client affinity: cannot use procedure catalog, will fetch again", "err", err)
 					c.fetchedCatalog = false
 				}
 			default:
@@ -472,11 +496,5 @@ func (proc *procedure) setDefaults() {
 	if !proc.SinglePartition {
 		proc.PartitionParameter = ParameterNone
 		proc.PartitionParameterType = ParameterNone
-	}
-}
-
-func panicIfnotNil(str string, err error) {
-	if err != nil {
-		log.Panic(str, err)
 	}
 }

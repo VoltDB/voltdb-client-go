@@ -89,6 +89,21 @@ The VoltDB golang client supports a VoltDB specific asynchronous api in addition
 database/sql/driver api.  The VoltDB api also includes column accessors for VoltDB
 specific types.  The details of the VoltDB api can be found in the godoc.
 
+# Logging
+
+The client logs through `log/slog` and never changes the program's global loggers.
+By default it uses `slog.Default()`. To send its messages somewhere else, set
+`ClientConfig.Logger` and open the connection with `OpenConnWithConfig` (or `OpenTLSConn`):
+
+```go
+conn, err := voltdbclient.OpenConnWithConfig("localhost:21212", voltdbclient.ClientConfig{
+	Logger: slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "voltdbclient"),
+})
+```
+
+A program that logs with logr (for example a controller-runtime operator) can pass
+`slog.New(logr.ToSlogHandler(logger))`.
+
 
 # Examples
 The VoltDB golang client includes three examples.  There is a simple hello world example

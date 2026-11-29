@@ -22,7 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net"
 	"strconv"
 	"strings"
@@ -74,6 +74,18 @@ type nodeConn struct {
 	maxRetries     int
 	tlsConfig      *tls.Config
 	connectTimeout time.Duration
+
+	// logger is the Conn's ClientConfig.Logger; nil means slog.Default().
+	logger *slog.Logger
+}
+
+// log returns the logger for this node connection. A nil logger resolves to
+// slog.Default() at call time, so a later slog.SetDefault is honored.
+func (nc *nodeConn) log() *slog.Logger {
+	if nc.logger != nil {
+		return nc.logger
+	}
+	return slog.Default()
 }
 
 func newNodeConnWithTimeout(ci string, duration time.Duration) (nc *nodeConn, err error) {
@@ -214,7 +226,7 @@ func (nc *nodeConn) reconnect(protocolVersion int) {
 					return
 				}
 				if err := nc.connect(protocolVersion); err != nil {
-					log.Printf("Failed to reconnect to server %s with %s, retrying ...%d", nc.Host, err, count)
+					nc.log().Warn("reconnect to VoltDB node failed, retrying", "host", nc.Host, "attempt", count, "err", err)
 					count++
 					continue
 				}
@@ -243,7 +255,7 @@ func (nc *nodeConn) networkConnect(protocolVersion int) (interface{}, *wire.Conn
 			roots := x509.NewCertPool()
 			ok := roots.AppendCertsFromPEM(nc.pemBytes)
 			if !ok {
-				log.Fatal("failed to parse root certificate")
+				return nil, nil, errors.New("voltdbclient: failed to parse root certificate from PEM")
 			}
 
 			// Set up a config using PEM contents as the root CAs
