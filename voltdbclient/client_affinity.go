@@ -21,6 +21,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/rand"
 )
 
@@ -57,9 +58,13 @@ func (c *Conn) updateAffinityTopology(rows VoltRows) (hashinator, *map[int][]*no
 			"performance will be lower because transactions can't be routed at this client")
 	}
 	hashType, hashTypeErr := rows.GetString(0)
-	panicIfnotNil("Error get hashtype ", hashTypeErr)
+	if hashTypeErr != nil {
+		return nil, nil, fmt.Errorf("get hash type: %w", hashTypeErr)
+	}
 	hashConfig, hashConfigErr := rows.GetVarbinary(1)
-	panicIfnotNil("Error get hashConfig ", hashConfigErr)
+	if hashConfigErr != nil {
+		return nil, nil, fmt.Errorf("get hash config: %w", hashConfigErr)
+	}
 	var hnator hashinator
 	var err error
 	switch hashType.(string) {
@@ -86,10 +91,14 @@ func (c *Conn) updateAffinityTopology(rows VoltRows) (hashinator, *map[int][]*no
 	for rows.AdvanceRow() {
 		// partition, partitionErr := rows.GetBigIntByName("Partition")
 		partition, partitionErr := rows.GetInteger(0)
-		panicIfnotNil("Error get partition ", partitionErr)
+		if partitionErr != nil {
+			return nil, nil, fmt.Errorf("get partition: %w", partitionErr)
+		}
 		// sites, sitesErr := rows.GetStringByName("Sites")
 		_, sitesErr := rows.GetString(1) //sites, sitesErr := rows.GetString(1)
-		panicIfnotNil("Error get sites ", sitesErr)
+		if sitesErr != nil {
+			return nil, nil, fmt.Errorf("get sites: %w", sitesErr)
+		}
 
 		var connections []*nodeConn
 		//for _, site := range strings.Split(sites.(string), ",") {
@@ -119,13 +128,19 @@ func (c *Conn) updateProcedurePartitioning(rows VoltRows) (*map[string]procedure
 	for rows.AdvanceRow() {
 		// proc information embedded in JSON object in remarks column
 		remarks, remarksErr := rows.GetVarbinary(6)
-		panicIfnotNil("Error get Remarks column", remarksErr)
+		if remarksErr != nil {
+			return nil, fmt.Errorf("get remarks column: %w", remarksErr)
+		}
 		procedureName, procedureNameErr := rows.GetString(2)
-		panicIfnotNil("Error get procedureName column", procedureNameErr)
+		if procedureNameErr != nil {
+			return nil, fmt.Errorf("get procedure name column: %w", procedureNameErr)
+		}
 		proc := procedure{}
 		procErr := json.Unmarshal(remarks.([]byte), &proc)
 		// log.Println("remarks", string(remarks.([]byte)), "proc after unmarshal", proc)
-		panicIfnotNil("Error parse remarks ", procErr)
+		if procErr != nil {
+			return nil, fmt.Errorf("parse procedure remarks: %w", procErr)
+		}
 		proc.setDefaults()
 		procedureInfos[procedureName.(string)] = proc
 	}
