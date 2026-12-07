@@ -249,6 +249,7 @@ func OpenConnWithMaxOutstandingTxns(ci string, maxOutTxns int) (*Conn, error) {
 func (c *Conn) startWithTimeout(cis []string, insecureSkipVerify bool, duration time.Duration) error {
 	var (
 		err                error
+		connectErrs        []error
 		disconnected       []*nodeConn
 		hostIDToConnection = make(map[int]*nodeConn)
 	)
@@ -276,6 +277,7 @@ func (c *Conn) startWithTimeout(cis []string, insecureSkipVerify bool, duration 
 		}
 		nc.logger = c.logger
 		if err = nc.connect(ProtocolVersion); err != nil {
+			connectErrs = append(connectErrs, err)
 			disconnected = append(disconnected, nc)
 			continue
 		}
@@ -286,7 +288,7 @@ func (c *Conn) startWithTimeout(cis []string, insecureSkipVerify bool, duration 
 	}
 
 	if len(c.connected) == 0 {
-		return fmt.Errorf("No valid connections %v", err)
+		return fmt.Errorf("No valid connections %w", errors.Join(connectErrs...))
 	}
 
 	go c.loop(disconnected, &hostIDToConnection)

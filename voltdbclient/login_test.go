@@ -60,3 +60,17 @@ func TestRefusedLoginNamesTheReason(t *testing.T) {
 		}
 	}
 }
+
+// When no host can be connected to, the error names every host's failure,
+// whichever host fails last.
+func TestEveryFailedHostIsNamed(t *testing.T) {
+	locked, offline := refusingServerURL(t, 9), closedPortURL(t)
+	for _, hosts := range [][]string{{locked, offline}, {offline, locked}} {
+		_, err := OpenConnWithConfig(strings.Join(hosts, ","), ClientConfig{ConnectTimeout: time.Second})
+		if err == nil || !strings.Contains(err.Error(), "failed to login to server") ||
+			!strings.Contains(err.Error(), ": Account is locked") ||
+			!strings.Contains(err.Error(), strings.TrimPrefix(offline, "voltdb://")) {
+			t.Errorf("hosts %v: OpenConnWithConfig error = %v, want the locked account and the offline host", hosts, err)
+		}
+	}
+}
