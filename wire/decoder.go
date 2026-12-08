@@ -2,7 +2,7 @@ package wire
 
 import (
 	"bytes"
-	"fmt"
+	"errors"
 	"io"
 	"math"
 	"net"
@@ -276,7 +276,31 @@ func (d *Decoder) Login() (*ConnInfo, error) {
 	return NewDecoder(bytes.NewReader(msg)).LoginInfo()
 }
 
-// LoginInfo decodes login message.
+// loginRefusalReasons maps the status of a refused login to its reason, in
+// the Java client's words.
+var loginRefusalReasons = map[int8]string{
+	1:  "Server has too many connections",
+	2:  "Connection timed out during authentication. The database server may be overloaded.",
+	3:  "Wire protocol format violation error",
+	4:  "Failed to authenticate to rejoining node",
+	5:  "Export not enabled for server",
+	6:  "Server requires use of TLS/SSL",
+	7:  "Client certificate required for mutual authentication",
+	8:  "Client certificate revoked",
+	9:  "Account is locked",
+	10: "Account has expired",
+}
+
+// loginRefusalReason gives the reason for a refused login with this status.
+// The server sends 9 and 10 only once the password has been accepted.
+func loginRefusalReason(status int8) string {
+	if reason, ok := loginRefusalReasons[status]; ok {
+		return reason
+	}
+	return "Authentication rejected"
+}
+
+// LoginInfo decodes login message. A refused login fails with the reason.
 func (d *Decoder) LoginInfo() (*ConnInfo, error) {
 	c := &ConnInfo{}
 
@@ -291,7 +315,7 @@ func (d *Decoder) LoginInfo() (*ConnInfo, error) {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("voltdbclient:authorization failed with code %d", code)
+		return nil, errors.New(loginRefusalReason(code))
 	}
 
 	host, err := d.Int32()

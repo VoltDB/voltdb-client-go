@@ -31,3 +31,29 @@ func TestDecodeLoginInfo(t *testing.T) {
 		t.Errorf("expected build got %s", info.Build)
 	}
 }
+
+// A refused login fails with the reason the Java client gives for the status.
+func TestLoginRefusalReasons(t *testing.T) {
+	for _, c := range []struct {
+		status int8
+		reason string
+	}{
+		{-1, "Authentication rejected"},
+		{1, "Server has too many connections"},
+		{2, "Connection timed out during authentication. The database server may be overloaded."},
+		{3, "Wire protocol format violation error"},
+		{4, "Failed to authenticate to rejoining node"},
+		{5, "Export not enabled for server"},
+		{6, "Server requires use of TLS/SSL"},
+		{7, "Client certificate required for mutual authentication"},
+		{8, "Client certificate revoked"},
+		{9, "Account is locked"},
+		{10, "Account has expired"},
+		{11, "Authentication rejected"},
+	} {
+		info, err := NewDecoder(bytes.NewReader([]byte{0, byte(c.status)})).LoginInfo()
+		if info != nil || err == nil || err.Error() != c.reason {
+			t.Errorf("status %d: got %v, %v; want the error %q", c.status, info, err, c.reason)
+		}
+	}
+}
