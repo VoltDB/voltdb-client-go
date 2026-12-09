@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"errors"
 	"io/ioutil"
 	"testing"
 )
@@ -54,6 +55,21 @@ func TestLoginRefusalReasons(t *testing.T) {
 		info, err := NewDecoder(bytes.NewReader([]byte{0, byte(c.status)})).LoginInfo()
 		if info != nil || err == nil || err.Error() != c.reason {
 			t.Errorf("status %d: got %v, %v; want the error %q", c.status, info, err, c.reason)
+		}
+	}
+}
+
+// A refused login fails with a LoginError that has the status of the server,
+// whether the status has a name or not.
+func TestRefusedLoginHasTheStatus(t *testing.T) {
+	for status := -128; status <= 127; status++ {
+		if status == 0 {
+			continue
+		}
+		info, err := NewDecoder(bytes.NewReader([]byte{0, byte(status)})).LoginInfo()
+		var refused *LoginError
+		if info != nil || !errors.As(err, &refused) || refused.Status != LoginStatus(status) {
+			t.Errorf("status %d: got %v, %v; want a LoginError with the status", status, info, err)
 		}
 	}
 }

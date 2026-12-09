@@ -189,3 +189,30 @@ func TestConnectionOutlivesConnectTimeout(t *testing.T) {
 		t.Errorf("read after the connect timeout: %v, want the server's byte", err)
 	}
 }
+
+// The status with which the server refused the login reaches the caller in a
+// LoginError, also when another host failed for another reason.
+func TestRefusedLoginHasTheStatus(t *testing.T) {
+	for _, status := range []wire.LoginStatus{
+		wire.LoginAuthenticationFailure, wire.LoginRejoiningNode, wire.LoginAccountLocked, wire.LoginAccountExpired, 11,
+	} {
+		refusing, offline := refusingServerURL(t, int8(status)), closedPortURL(t)
+		for _, hosts := range [][]string{{refusing}, {refusing, offline}, {offline, refusing}} {
+			_, err := OpenConnWithConfig(strings.Join(hosts, ","), ClientConfig{ConnectTimeout: time.Second})
+			var refused *wire.LoginError
+			if !errors.As(err, &refused) || refused.Status != status {
+				t.Errorf("status %d, hosts %v: OpenConnWithConfig error = %v, want a LoginError with the status",
+					status, hosts, err)
+			}
+		}
+	}
+}
+
+// A connection that fails before the server answers the login has no LoginError.
+func TestFailedConnectionHasNoLoginError(t *testing.T) {
+	_, err := OpenConnWithConfig(closedPortURL(t), ClientConfig{ConnectTimeout: time.Second})
+	var refused *wire.LoginError
+	if err == nil || errors.As(err, &refused) {
+		t.Errorf("OpenConnWithConfig error = %v, want an error without a LoginError", err)
+	}
+}
