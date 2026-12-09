@@ -42,6 +42,13 @@ var sHandle int64 = -1
 
 var ErrMissingServerArgument = errors.New("voltdbclient: missing voltdb connection string")
 
+// ErrLoginFailed is in the error of a connection that fails in the login to a
+// server, to find with errors.Is. The server refused the login, and then a
+// *wire.LoginError in the same error has the status of the server, or the
+// login did not complete, for example because the server closed the
+// connection. The message of a failed login starts with its text.
+var ErrLoginFailed = errors.New("failed to login")
+
 // ProtocolVersion lists the version of the voltdb wire protocol to use.
 // Version 0 (VoltDB releases prior to 5.2) is no longer supported.
 // Releases of version 5.2 and later use version 1.
@@ -186,6 +193,11 @@ func OpenTLSConn(ci string, clientConfig ClientConfig) (*Conn, error) {
 // by clientConfig. The connection uses TLS when clientConfig sets TLSConfig,
 // PEMPath or InsecureSkipVerify, as OpenTLSConn does, and plain TCP otherwise.
 // A zero ConnectTimeout means DefaultConnectionTimeout.
+//
+// When no server can be connected to, the error has the failure of every
+// server, here and in the other functions that open a connection. A login
+// that failed is an ErrLoginFailed, and when the server refused the login, a
+// *wire.LoginError in the error has the status of the server.
 func OpenConnWithConfig(ci string, clientConfig ClientConfig) (*Conn, error) {
 	if clientConfig.TLSConfig != nil || clientConfig.PEMPath != "" || clientConfig.InsecureSkipVerify {
 		return OpenTLSConn(ci, clientConfig)
