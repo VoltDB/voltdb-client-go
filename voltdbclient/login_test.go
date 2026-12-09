@@ -31,6 +31,13 @@ import (
 // this status.
 func refusingServerURL(t *testing.T, status int8) string {
 	t.Helper()
+	return standInServerURL(t, []byte{0, 0, 0, 2, 0, byte(status)}) // size, version, status
+}
+
+// standInServerURL starts a stand-in server that reads every login, answers
+// it with these bytes, if any, and closes the connection.
+func standInServerURL(t *testing.T, answer []byte) string {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +50,7 @@ func refusingServerURL(t *testing.T, status int8) string {
 				return
 			}
 			if _, err := wire.NewDecoder(conn).Message(); err == nil {
-				conn.Write([]byte{0, 0, 0, 2, 0, byte(status)}) // size, version, status
+				conn.Write(answer)
 			}
 			conn.Close()
 		}
@@ -94,11 +101,43 @@ func TestRefusedLoginHasTheStatus(t *testing.T) {
 	}
 }
 
-// A connection that fails before the server answers the login has no LoginError.
+// A connection that fails before the login has no LoginError and is not an
+// ErrLoginFailed.
 func TestFailedConnectionHasNoLoginError(t *testing.T) {
 	_, err := OpenConnWithConfig(closedPortURL(t), ClientConfig{ConnectTimeout: time.Second})
 	var refused *wire.LoginError
-	if err == nil || errors.As(err, &refused) {
+	if err == nil || errors.As(err, &refused) || errors.Is(err, ErrLoginFailed) {
+		t.Errorf("OpenConnWithConfig error = %v, want an error without a LoginError that is not an ErrLoginFailed", err)
+	}
+}
+
+// A login that fails is an ErrLoginFailed, whether the server refuses it or
+// closes the connection without an answer, and also when another host failed
+// for another reason.
+func TestFailedLoginIsErrLoginFailed(t *testing.T) {
+	refusing, silent := refusingServerURL(t, int8(wire.LoginAccountLocked)), standInServerURL(t, nil)
+	offline := closedPortURL(t)
+	for _, hosts := range [][]string{{refusing}, {silent}, {refusing, offline}, {offline, silent}} {
+		_, err := OpenConnWithConfig(strings.Join(hosts, ","), ClientConfig{ConnectTimeout: time.Second})
+		if !errors.Is(err, ErrLoginFailed) {
+			t.Errorf("hosts %v: OpenConnWithConfig error = %v, want an ErrLoginFailed", hosts, err)
+		}
+	}
+
+	// A login without an answer has no status
+	_, err := OpenConnWithConfig(silent, ClientConfig{ConnectTimeout: time.Second})
+	var refused *wire.LoginError
+	if errors.As(err, &refused) {
 		t.Errorf("OpenConnWithConfig error = %v, want an error without a LoginError", err)
+	}
+}
+
+// The message of a failed login is the one that callers match on.
+func TestFailedLoginKeepsItsMessage(t *testing.T) {
+	refusing := refusingServerURL(t, int8(wire.LoginAccountLocked))
+	_, err := OpenConnWithConfig(refusing, ClientConfig{ConnectTimeout: time.Second})
+	want := "No valid connections failed to login to server " + strings.TrimPrefix(refusing, "voltdb://") + ": Account is locked"
+	if err == nil || err.Error() != want {
+		t.Errorf("OpenConnWithConfig error = %v, want %q", err, want)
 	}
 }

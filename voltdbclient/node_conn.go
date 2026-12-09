@@ -315,7 +315,8 @@ func (nc *nodeConn) setupConn(protocolVersion int, u *url.URL, tcpConn io.ReadWr
 	decoder := wire.NewDecoder(tcpConn)
 	i, err := decoder.Login()
 	if err != nil {
-		return nil, fmt.Errorf("failed to login to server %v: %w", nc.Host, err)
+		// "failed to login to server <host>: <reason>", which callers match on
+		return nil, fmt.Errorf("%w to server %v: %w", ErrLoginFailed, nc.Host, err)
 	}
 	query := u.Query()
 	retry := query.Get("retry")
