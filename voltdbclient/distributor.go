@@ -193,6 +193,11 @@ func OpenTLSConn(ci string, clientConfig ClientConfig) (*Conn, error) {
 // by clientConfig. The connection uses TLS when clientConfig sets TLSConfig,
 // PEMPath or InsecureSkipVerify, as OpenTLSConn does, and plain TCP otherwise.
 // A zero ConnectTimeout means DefaultConnectionTimeout.
+//
+// When no server can be connected to, the error has the failure of every
+// server, here and in the other functions that open a connection. A login
+// that failed is an ErrLoginFailed, and when the server refused the login, a
+// *wire.LoginError in the error has the status of the server.
 func OpenConnWithConfig(ci string, clientConfig ClientConfig) (*Conn, error) {
 	if clientConfig.TLSConfig != nil || clientConfig.PEMPath != "" || clientConfig.InsecureSkipVerify {
 		return OpenTLSConn(ci, clientConfig)

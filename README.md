@@ -104,6 +104,34 @@ conn, err := voltdbclient.OpenConnWithConfig("localhost:21212", voltdbclient.Cli
 A program that logs with logr (for example a controller-runtime operator) can pass
 `slog.New(logr.ToSlogHandler(logger))`.
 
+# Login failures
+
+When no server can be connected to, the error has the failure of every server. A program
+does not have to read the message of the error to tell a failed login: the error is a
+`voltdbclient.ErrLoginFailed`, and when the server refused the login, a `*wire.LoginError`
+in it has the status with which the server refused:
+
+```go
+conn, err := voltdbclient.OpenConn("voltdb://user:secret@localhost:21212")
+if errors.Is(err, voltdbclient.ErrLoginFailed) {
+	var refused *wire.LoginError
+	if errors.As(err, &refused) {
+		switch refused.Status {
+		case wire.LoginAuthenticationFailure:
+			// no such user, or a wrong password
+		case wire.LoginAccountLocked, wire.LoginAccountExpired:
+			// the password is right: an administrator has to see to the account
+		}
+	} else {
+		// the login did not complete, for example the server closed the connection
+	}
+}
+```
+
+The `wire.Login...` constants name the statuses. A server can refuse a login with a status
+that has no name there. It tells that an account is locked or has expired only when the
+password is right.
+
 
 # Examples
 The VoltDB golang client includes three examples.  There is a simple hello world example
