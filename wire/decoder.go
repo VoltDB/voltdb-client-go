@@ -2,7 +2,6 @@ package wire
 
 import (
 	"bytes"
-	"errors"
 	"io"
 	"math"
 	"net"
@@ -276,31 +275,70 @@ func (d *Decoder) Login() (*ConnInfo, error) {
 	return NewDecoder(bytes.NewReader(msg)).LoginInfo()
 }
 
+// LoginStatus is the status with which the server answers a login: 0 when it
+// accepts the login, any other status when it refuses it.
+type LoginStatus int8
+
+// The statuses with which the server refuses a login. A server can refuse a
+// login with a status that is not one of these.
+const (
+	// The server could not authenticate the user: no such user or a wrong password
+	LoginAuthenticationFailure   LoginStatus = -1
+	LoginMaxConnectionsLimit     LoginStatus = 1
+	LoginWireProtocolTimeout     LoginStatus = 2
+	LoginWireProtocolFormatError LoginStatus = 3
+	LoginRejoiningNode           LoginStatus = 4
+	LoginExportDisabled          LoginStatus = 5
+	LoginTLSRequired             LoginStatus = 6
+	LoginMTLSRequired            LoginStatus = 7
+	LoginCertRevoked             LoginStatus = 8
+	// The server sends the next two only once the password has been accepted
+	LoginAccountLocked  LoginStatus = 9
+	LoginAccountExpired LoginStatus = 10
+)
+
+// LoginError is the error of a login that the server refused. The error of a
+// connection that fails for this reason wraps it:
+//
+//	var refused *wire.LoginError
+//	if errors.As(err, &refused) && refused.Status == wire.LoginAccountLocked {
+//		// an administrator has to unlock the account
+//	}
+//
+// Its message is the reason for the status, in the Java client's words.
+type LoginError struct {
+	// Status is never 0. It need not be one of the Login statuses above.
+	Status LoginStatus
+}
+
+func (e *LoginError) Error() string {
+	return loginRefusalReason(e.Status)
+}
+
 // loginRefusalReasons maps the status of a refused login to its reason, in
 // the Java client's words.
-var loginRefusalReasons = map[int8]string{
-	1:  "Server has too many connections",
-	2:  "Connection timed out during authentication. The database server may be overloaded.",
-	3:  "Wire protocol format violation error",
-	4:  "Failed to authenticate to rejoining node",
-	5:  "Export not enabled for server",
-	6:  "Server requires use of TLS/SSL",
-	7:  "Client certificate required for mutual authentication",
-	8:  "Client certificate revoked",
-	9:  "Account is locked",
-	10: "Account has expired",
+var loginRefusalReasons = map[LoginStatus]string{
+	LoginMaxConnectionsLimit:     "Server has too many connections",
+	LoginWireProtocolTimeout:     "Connection timed out during authentication. The database server may be overloaded.",
+	LoginWireProtocolFormatError: "Wire protocol format violation error",
+	LoginRejoiningNode:           "Failed to authenticate to rejoining node",
+	LoginExportDisabled:          "Export not enabled for server",
+	LoginTLSRequired:             "Server requires use of TLS/SSL",
+	LoginMTLSRequired:            "Client certificate required for mutual authentication",
+	LoginCertRevoked:             "Client certificate revoked",
+	LoginAccountLocked:           "Account is locked",
+	LoginAccountExpired:          "Account has expired",
 }
 
 // loginRefusalReason gives the reason for a refused login with this status.
-// The server sends 9 and 10 only once the password has been accepted.
-func loginRefusalReason(status int8) string {
+func loginRefusalReason(status LoginStatus) string {
 	if reason, ok := loginRefusalReasons[status]; ok {
 		return reason
 	}
 	return "Authentication rejected"
 }
 
-// LoginInfo decodes login message. A refused login fails with the reason.
+// LoginInfo decodes login message. A refused login fails with a *LoginError.
 func (d *Decoder) LoginInfo() (*ConnInfo, error) {
 	c := &ConnInfo{}
 
@@ -315,7 +353,7 @@ func (d *Decoder) LoginInfo() (*ConnInfo, error) {
 		return nil, err
 	}
 	if code != 0 {
-		return nil, errors.New(loginRefusalReason(code))
+		return nil, &LoginError{Status: LoginStatus(code)}
 	}
 
 	host, err := d.Int32()
