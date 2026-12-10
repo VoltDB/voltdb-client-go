@@ -1,5 +1,5 @@
 /* This file is part of VoltDB.
- * Copyright (C) 2022 Volt Active Data Inc.
+ * Copyright (C) 2022-2026 Volt Active Data Inc.
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Affero General Public License as
@@ -19,7 +19,6 @@ package main
 
 /*
  * Program testing how go handles TLS handshake and server certificate validation.
- * Note: couldn't use main_test.go in same directory because it can't be used under GoLand debugger.
  *
  * Examples:
  *  go run . -h
@@ -49,6 +48,7 @@ import (
 	"github.com/VoltDB/voltdb-client-go/voltdbclient"
 	"github.com/kr/pretty"
 	"log"
+	"time"
 )
 
 func tlsConnect(server string, altServer string, pemPath string, insecure bool) {
@@ -69,7 +69,7 @@ func tlsConnect(server string, altServer string, pemPath string, insecure bool) 
 		PEMPath:            pemPath,
 		TLSConfig:          tlsConfig,
 		InsecureSkipVerify: insecure,
-		ConnectTimeout:     60000000,
+		ConnectTimeout:     60 * time.Second,
 	})
 	if err != nil {
 		log.Fatal(err)
