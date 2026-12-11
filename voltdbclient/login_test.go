@@ -18,8 +18,12 @@
 package voltdbclient
 
 import (
+	"crypto/tls"
+	"errors"
 	"net"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,5 +76,116 @@ func TestEveryFailedHostIsNamed(t *testing.T) {
 			!strings.Contains(err.Error(), strings.TrimPrefix(offline, "voltdb://")) {
 			t.Errorf("hosts %v: OpenConnWithConfig error = %v, want the locked account and the offline host", hosts, err)
 		}
+	}
+}
+
+// silentServerURL starts a stand-in server that accepts connections but never
+// answers, like a wedged node or a port-forward with nothing behind it.
+func silentServerURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	t.Cleanup(func() {
+		l.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, conn)
+			mu.Unlock()
+		}
+	}()
+	return "voltdb://" + l.Addr().String()
+}
+
+// A server that accepts the connection but never answers the TLS handshake or
+// the login makes opening the connection fail within the connect timeout, and
+// the failure is a timeout, not a failed login.
+func TestSilentServerTimesOut(t *testing.T) {
+	const connectTimeout = 200 * time.Millisecond
+	for name, config := range map[string]ClientConfig{
+		"login":         {ConnectTimeout: connectTimeout},
+		"TLS handshake": {ConnectTimeout: connectTimeout, TLSConfig: &tls.Config{InsecureSkipVerify: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := silentServerURL(t)
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := OpenConnWithConfig(url, config)
+				errCh <- err
+			}()
+			select {
+			case err := <-errCh:
+				if !errors.Is(err, os.ErrDeadlineExceeded) || strings.Contains(err.Error(), "failed to login") {
+					t.Errorf("OpenConnWithConfig error = %v, want a timeout that isn't a failed login", err)
+				}
+			case <-time.After(10 * connectTimeout):
+				t.Fatalf("OpenConnWithConfig still hasn't returned after %v with a %v connect timeout", 10*connectTimeout, connectTimeout)
+			}
+		})
+	}
+}
+
+// The connect timeout bounds only opening the connection: once the login
+// succeeds, the connection stays usable past it.
+func TestConnectionOutlivesConnectTimeout(t *testing.T) {
+	const connectTimeout = 100 * time.Millisecond
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	served := make(chan net.Conn, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			return
+		}
+		if _, err := wire.NewDecoder(conn).Message(); err != nil {
+			conn.Close()
+			return
+		}
+		e := wire.NewEncoder()
+		e.Byte(0)          // version
+		e.Byte(0)          // status: login accepted
+		e.Int32(0)         // host ID
+		e.Int64(0)         // connection ID
+		e.Time(time.Now()) // cluster start
+		e.Int32(0)         // leader address
+		e.String("test")   // build
+		conn.Write(e.Message(e.Bytes()))
+		served <- conn
+	}()
+
+	nc, err := newNodeConnWithTimeout("voltdb://"+l.Addr().String(), connectTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := nc.networkConnect(ProtocolVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := c.(net.Conn)
+	defer conn.Close()
+	server := <-served
+	defer server.Close()
+
+	time.Sleep(2 * connectTimeout) // past the time a leftover deadline would expire
+	server.Write([]byte{1})
+	if _, err := conn.Read(make([]byte, 1)); err != nil {
+		t.Errorf("read after the connect timeout: %v, want the server's byte", err)
 	}
 }

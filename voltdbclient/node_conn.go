@@ -1,5 +1,5 @@
 /* This file is part of VoltDB.
- * Copyright (C) 2008-2025 Volt Active Data Inc.
+ * Copyright (C) 2008-2026 Volt Active Data Inc.
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Affero General Public License as
@@ -24,6 +24,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -246,6 +247,11 @@ func (nc *nodeConn) networkConnect(protocolVersion int) (interface{}, *wire.Conn
 	if to <= 0 {
 		to = DefaultConnectionTimeout
 	}
+	// The connect timeout bounds the whole open: the dial, the TLS handshake
+	// and the login. A server can accept the TCP connection and then never
+	// answer.
+	deadline := time.Now().Add(to)
+	dialer := net.Dialer{Deadline: deadline}
 	raddr, err := net.ResolveTCPAddr("tcp", u.Host)
 	if err != nil {
 		return nil, nil, fmt.Errorf("error resolving %v", nc.Host)
@@ -263,10 +269,6 @@ func (nc *nodeConn) networkConnect(protocolVersion int) (interface{}, *wire.Conn
 			tlsConfigCopy.RootCAs = roots
 			nc.tlsConfig = tlsConfigCopy
 		}
-		dialer := net.Dialer{
-			Timeout: to,
-		}
-
 		// In secure mode, go requires a ServerName, so force it if absent
 		if nc.tlsConfig != nil && nc.tlsConfig.ServerName == "" && !nc.tlsConfig.InsecureSkipVerify {
 			nc.tlsConfig.ServerName = nc.connInfo
@@ -276,6 +278,9 @@ func (nc *nodeConn) networkConnect(protocolVersion int) (interface{}, *wire.Conn
 		if err != nil {
 			return nil, nil, err
 		}
+		// The TLS connection reads and writes through conn, so this deadline
+		// also bounds the handshake, which runs on the first write.
+		conn.SetDeadline(deadline)
 
 		tlsConn := tls.Client(conn, nc.tlsConfig)
 		i, err := nc.setupConn(protocolVersion, u, tlsConn)
@@ -283,21 +288,28 @@ func (nc *nodeConn) networkConnect(protocolVersion int) (interface{}, *wire.Conn
 			tlsConn.Close()
 			return nil, nil, err
 		}
+		conn.SetDeadline(time.Time{})
 		return tlsConn, i, nil
-	}
-	dialer := net.Dialer{
-		Timeout: nc.connectTimeout,
 	}
 	conn, err := dialer.Dial("tcp", raddr.String())
 	if err != nil {
 		return nil, nil, err
 	}
+	conn.SetDeadline(deadline)
 	i, err := nc.setupConn(protocolVersion, u, conn)
 	if err != nil {
 		conn.Close()
 		return nil, nil, err
 	}
+	conn.SetDeadline(time.Time{})
 	return conn, i, nil
+}
+
+// loginTimeout reports that the connection's deadline ran out before the server
+// answered the TLS handshake or the login. It must not read as "failed to
+// login": callers take that to mean bad credentials.
+func (nc *nodeConn) loginTimeout(err error) error {
+	return fmt.Errorf("timed out waiting for server %v to answer the login: %w", nc.Host, err)
 }
 
 func (nc *nodeConn) setupConn(protocolVersion int, u *url.URL, tcpConn io.ReadWriter) (*wire.ConnInfo, error) {
@@ -307,13 +319,20 @@ func (nc *nodeConn) setupConn(protocolVersion int, u *url.URL, tcpConn io.ReadWr
 	if err != nil {
 		return nil, fmt.Errorf("failed to serialize login message %v", nc.Host)
 	}
+	// With TLS, the handshake runs on this first write.
 	_, err = tcpConn.Write(login)
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil, nc.loginTimeout(err)
+	}
 	if err != nil {
 		return nil, err
 	}
 
 	decoder := wire.NewDecoder(tcpConn)
 	i, err := decoder.Login()
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil, nc.loginTimeout(err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to login to server %v: %w", nc.Host, err)
 	}
