@@ -128,6 +128,9 @@ if errors.Is(err, voltdbclient.ErrLoginFailed) {
 }
 ```
 
+A login that times out is not a `voltdbclient.ErrLoginFailed`: its error wraps
+`os.ErrDeadlineExceeded`, so a slow or stuck server isn't taken for bad credentials.
+
 The `wire.Login...` constants name the statuses. A server can refuse a login with a status
 that has no name there. It tells that an account is locked or has expired only when the
 password is right.
