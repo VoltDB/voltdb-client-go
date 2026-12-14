@@ -46,7 +46,9 @@ var ErrMissingServerArgument = errors.New("voltdbclient: missing voltdb connecti
 // server, to find with errors.Is. The server refused the login, and then a
 // *wire.LoginError in the same error has the status of the server, or the
 // login did not complete, for example because the server closed the
-// connection. The message of a failed login starts with its text.
+// connection. A login that times out is not an ErrLoginFailed: its error
+// wraps os.ErrDeadlineExceeded. The message of a failed login starts with its
+// text.
 var ErrLoginFailed = errors.New("failed to login")
 
 // ProtocolVersion lists the version of the voltdb wire protocol to use.
