@@ -34,6 +34,13 @@ import (
 // this status.
 func refusingServerURL(t *testing.T, status int8) string {
 	t.Helper()
+	return standInServerURL(t, []byte{0, 0, 0, 2, 0, byte(status)}) // size, version, status
+}
+
+// standInServerURL starts a stand-in server that reads every login, answers
+// it with these bytes, if any, and closes the connection.
+func standInServerURL(t *testing.T, answer []byte) string {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +53,7 @@ func refusingServerURL(t *testing.T, status int8) string {
 				return
 			}
 			if _, err := wire.NewDecoder(conn).Message(); err == nil {
-				conn.Write([]byte{0, 0, 0, 2, 0, byte(status)}) // size, version, status
+				conn.Write(answer)
 			}
 			conn.Close()
 		}
@@ -129,7 +136,8 @@ func TestSilentServerTimesOut(t *testing.T) {
 			}()
 			select {
 			case err := <-errCh:
-				if !errors.Is(err, os.ErrDeadlineExceeded) || strings.Contains(err.Error(), "failed to login") {
+				if !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, ErrLoginFailed) ||
+					strings.Contains(err.Error(), "failed to login") {
 					t.Errorf("OpenConnWithConfig error = %v, want a timeout that isn't a failed login", err)
 				}
 			case <-time.After(10 * connectTimeout):
@@ -187,5 +195,64 @@ func TestConnectionOutlivesConnectTimeout(t *testing.T) {
 	server.Write([]byte{1})
 	if _, err := conn.Read(make([]byte, 1)); err != nil {
 		t.Errorf("read after the connect timeout: %v, want the server's byte", err)
+	}
+}
+
+// The status with which the server refused the login reaches the caller in a
+// LoginError, also when another host failed for another reason.
+func TestRefusedLoginHasTheStatus(t *testing.T) {
+	for _, status := range []wire.LoginStatus{
+		wire.LoginAuthenticationFailure, wire.LoginRejoiningNode, wire.LoginAccountLocked, wire.LoginAccountExpired, 11,
+	} {
+		refusing, offline := refusingServerURL(t, int8(status)), closedPortURL(t)
+		for _, hosts := range [][]string{{refusing}, {refusing, offline}, {offline, refusing}} {
+			_, err := OpenConnWithConfig(strings.Join(hosts, ","), ClientConfig{ConnectTimeout: time.Second})
+			var refused *wire.LoginError
+			if !errors.As(err, &refused) || refused.Status != status {
+				t.Errorf("status %d, hosts %v: OpenConnWithConfig error = %v, want a LoginError with the status",
+					status, hosts, err)
+			}
+		}
+	}
+}
+
+// A connection that fails before the login has no LoginError and is not an
+// ErrLoginFailed.
+func TestFailedConnectionHasNoLoginError(t *testing.T) {
+	_, err := OpenConnWithConfig(closedPortURL(t), ClientConfig{ConnectTimeout: time.Second})
+	var refused *wire.LoginError
+	if err == nil || errors.As(err, &refused) || errors.Is(err, ErrLoginFailed) {
+		t.Errorf("OpenConnWithConfig error = %v, want an error without a LoginError that is not an ErrLoginFailed", err)
+	}
+}
+
+// A login that fails is an ErrLoginFailed, whether the server refuses it or
+// closes the connection without an answer, and also when another host failed
+// for another reason.
+func TestFailedLoginIsErrLoginFailed(t *testing.T) {
+	refusing, closing := refusingServerURL(t, int8(wire.LoginAccountLocked)), standInServerURL(t, nil)
+	offline := closedPortURL(t)
+	for _, hosts := range [][]string{{refusing}, {closing}, {refusing, offline}, {offline, closing}} {
+		_, err := OpenConnWithConfig(strings.Join(hosts, ","), ClientConfig{ConnectTimeout: time.Second})
+		if !errors.Is(err, ErrLoginFailed) {
+			t.Errorf("hosts %v: OpenConnWithConfig error = %v, want an ErrLoginFailed", hosts, err)
+		}
+	}
+
+	// A login without an answer has no status
+	_, err := OpenConnWithConfig(closing, ClientConfig{ConnectTimeout: time.Second})
+	var refused *wire.LoginError
+	if errors.As(err, &refused) {
+		t.Errorf("OpenConnWithConfig error = %v, want an error without a LoginError", err)
+	}
+}
+
+// The message of a failed login is the one that callers match on.
+func TestFailedLoginKeepsItsMessage(t *testing.T) {
+	refusing := refusingServerURL(t, int8(wire.LoginAccountLocked))
+	_, err := OpenConnWithConfig(refusing, ClientConfig{ConnectTimeout: time.Second})
+	want := "No valid connections failed to login to server " + strings.TrimPrefix(refusing, "voltdb://") + ": Account is locked"
+	if err == nil || err.Error() != want {
+		t.Errorf("OpenConnWithConfig error = %v, want %q", err, want)
 	}
 }
