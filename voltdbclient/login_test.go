@@ -136,7 +136,8 @@ func TestSilentServerTimesOut(t *testing.T) {
 			}()
 			select {
 			case err := <-errCh:
-				if !errors.Is(err, os.ErrDeadlineExceeded) || strings.Contains(err.Error(), "failed to login") {
+				if !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, ErrLoginFailed) ||
+					strings.Contains(err.Error(), "failed to login") {
 					t.Errorf("OpenConnWithConfig error = %v, want a timeout that isn't a failed login", err)
 				}
 			case <-time.After(10 * connectTimeout):
