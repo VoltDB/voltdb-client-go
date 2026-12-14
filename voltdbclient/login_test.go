@@ -229,9 +229,9 @@ func TestFailedConnectionHasNoLoginError(t *testing.T) {
 // closes the connection without an answer, and also when another host failed
 // for another reason.
 func TestFailedLoginIsErrLoginFailed(t *testing.T) {
-	refusing, silent := refusingServerURL(t, int8(wire.LoginAccountLocked)), standInServerURL(t, nil)
+	refusing, closing := refusingServerURL(t, int8(wire.LoginAccountLocked)), standInServerURL(t, nil)
 	offline := closedPortURL(t)
-	for _, hosts := range [][]string{{refusing}, {silent}, {refusing, offline}, {offline, silent}} {
+	for _, hosts := range [][]string{{refusing}, {closing}, {refusing, offline}, {offline, closing}} {
 		_, err := OpenConnWithConfig(strings.Join(hosts, ","), ClientConfig{ConnectTimeout: time.Second})
 		if !errors.Is(err, ErrLoginFailed) {
 			t.Errorf("hosts %v: OpenConnWithConfig error = %v, want an ErrLoginFailed", hosts, err)
@@ -239,7 +239,7 @@ func TestFailedLoginIsErrLoginFailed(t *testing.T) {
 	}
 
 	// A login without an answer has no status
-	_, err := OpenConnWithConfig(silent, ClientConfig{ConnectTimeout: time.Second})
+	_, err := OpenConnWithConfig(closing, ClientConfig{ConnectTimeout: time.Second})
 	var refused *wire.LoginError
 	if errors.As(err, &refused) {
 		t.Errorf("OpenConnWithConfig error = %v, want an error without a LoginError", err)
